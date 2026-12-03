@@ -1,0 +1,16 @@
+# Despliegue en Render (plan Free, $0, sin tarjeta).
+# Render lo usa solo si despliegas desde un repo Git conectado.
+# Si despliegas desde el Dashboard, crea el Web Service a mano con estos
+# mismos valores: Node, plan Free, Start Command "node bridge.js",
+# Health Check Path "/health".
+services:
+  - type: web
+    name: tiktok-live-bridge
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node bridge.js
+    healthCheckPath: /health
+    envVars:
+      - key: TIKTOK_USERNAME
+        value: Leo.ovh

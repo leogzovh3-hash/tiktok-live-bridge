@@ -1,0 +1,20 @@
+{
+  "name": "tiktok-live-bridge",
+  "version": "1.0.0",
+  "description": "Puente gratuito en tiempo real entre TikTok Live y el juego de avatares (puntos-por-likes-y-comentarios). Servidor WebSocket: el juego se enlaza manualmente y cada like/regalo del Live se empuja al instante con la foto de perfil de cada espectador. Sin comentarios. Cada like = 1 dano + 2 vida; cada rosa = 25 ataque + 50 vida.",
+  "private": true,
+  "type": "commonjs",
+  "main": "bridge.js",
+  "scripts": {
+    "start": "node bridge.js",
+    "simulate": "node simulate.js",
+    "drain": "node drain-queue.js"
+  },
+  "dependencies": {
+    "tiktok-live-connector": "^2.5.0",
+    "ws": "^8.23.1"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

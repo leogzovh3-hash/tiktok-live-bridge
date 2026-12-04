@@ -325,6 +325,10 @@ async function main() {
     // enableExtendedGiftInfo: true para que los regalos traigan nombre y
     // diamantes (extendedGiftInfo) y se pueda detectar la Rosa.
     const conn = new TikTokLiveConnection(currentUsername, {
+      // Llave gratis de Euler Stream (plan Community): sin ella el
+      // servicio de firma rechaza la conexión ("requires a Business plan"
+      // / 401 anónimo). Se lee de la variable de entorno EULER_API_KEY.
+      signApiKey: process.env.EULER_API_KEY || undefined,
       processInitialData: true,
       fetchRoomInfoOnConnect: true,
       enableExtendedGiftInfo: true,

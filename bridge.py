@@ -311,6 +311,12 @@ async def on_like(event):
         n = int(getattr(event, "count", 0) or 0)
     except Exception:
         n = 0
+    # Registro crudo: qué manda TikTok exactamente (count de esta ráfaga
+    # y total acumulado del usuario), para diagnosticar si los likes
+    # dejan de llegar desde TikTok.
+    _u = getattr(event, "user", None)
+    log(f"LIKE crudo de TikTok: @{getattr(_u, 'unique_id', None) or getattr(_u, 'display_id', None) or '?'} "
+        f"count={getattr(event, 'count', None)} total={getattr(event, 'total', None)}")
     if n <= 0:
         n = 1
     v = viewer_of(getattr(event, "user", None))
@@ -325,6 +331,13 @@ async def on_like(event):
 
 
 async def on_gift(event):
+    _gu = getattr(event, "user", None)
+    log(f"GIFT crudo de TikTok: @{getattr(_gu, 'unique_id', None) or getattr(_gu, 'display_id', None) or '?'} "
+        f"gift_id={getattr(event, 'gift_id', None)} "
+        f"nombre={getattr(getattr(event, 'gift', None), 'name', None)} "
+        f"repeat_count={getattr(event, 'repeat_count', None)} "
+        f"combo_count={getattr(event, 'combo_count', None)} "
+        f"repeat_end={getattr(event, 'repeat_end', None)}")
     gift = getattr(event, "gift", None)
     gift_id = getattr(event, "gift_id", None)
     if gift is not None:
@@ -479,7 +492,9 @@ async def stop_tiktok():
     global tiktok_task, tiktok_client
     if tiktok_client is not None:
         try:
-            await tiktok_client.stop()
+            # disconnect() es el método documentado; stop() no existe en
+            # TikTokLiveClient y dejaba un RuntimeWarning sin desconectar.
+            await tiktok_client.disconnect()
         except Exception:
             pass
         tiktok_client = None

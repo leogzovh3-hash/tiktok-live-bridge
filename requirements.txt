@@ -1,0 +1,3 @@
+TikTokLive==7.0.1
+aiohttp>=3.10,<4
+httpx>=0.27,<1

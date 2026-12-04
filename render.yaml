@@ -1,16 +1,21 @@
 # Despliegue en Render (plan Free, $0, sin tarjeta).
 # Render lo usa solo si despliegas desde un repo Git conectado.
 # Si despliegas desde el Dashboard, crea el Web Service a mano con estos
-# mismos valores: Node, plan Free, Start Command "node bridge.js",
+# mismos valores: Python, plan Free, Start Command "python bridge.py",
 # Health Check Path "/health".
+# El puente es Python desde el 4 dic 2026 (antes era Node): la librería JS
+# necesitaba firma Euler Business ($50/mes); la librería Python TikTokLive
+# firma con la llave gratis del plan Community de Euler Stream.
 services:
   - type: web
     name: tiktok-live-bridge
-    env: node
+    env: python
     plan: free
-    buildCommand: npm install
-    startCommand: node bridge.js
+    buildCommand: pip install -r requirements.txt
+    startCommand: python bridge.py
     healthCheckPath: /health
     envVars:
       - key: TIKTOK_USERNAME
-        value: Leo.ovh
+        value: leo.ovh
+      - key: EULER_API_KEY
+        sync: false

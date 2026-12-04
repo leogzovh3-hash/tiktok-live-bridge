@@ -18,7 +18,7 @@ function readControl() {
   try {
     return JSON.parse(fs.readFileSync(CONTROL_FILE, 'utf8'));
   } catch {
-    return { enabled: false, tiktokUsername: 'Leo.ovh' };
+    return { enabled: false, tiktokUsername: 'leo.ovh' };
   }
 }
 

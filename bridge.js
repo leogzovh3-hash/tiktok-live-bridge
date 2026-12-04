@@ -90,7 +90,7 @@ function broadcastStatus() {
     state: lastBridgeState.state,
     detail: lastBridgeState.detail,
     linked: linkedWsClients > 0,
-    username: currentUsername || 'Leo.ovh',
+    username: currentUsername || 'leo.ovh',
   });
   for (const ws of [...wsClients]) {
     try {
@@ -234,7 +234,7 @@ function writeControlFile(enabled) {
     const next = {
       ...current,
       enabled: !!enabled,
-      tiktokUsername: current.tiktokUsername || 'Leo.ovh',
+      tiktokUsername: current.tiktokUsername || 'leo.ovh',
       updatedAt: new Date().toISOString(),
       updatedBy: 'bridge-ws',
     };
@@ -276,9 +276,9 @@ async function main() {
   if (!currentUsername) {
     console.error(
       'ERROR: falta el usuario de TikTok.\n' +
-        'Usa: TIKTOK_USERNAME=Leo.ovh node bridge.js\n' +
-        '  o: node bridge.js --username=Leo.ovh\n' +
-        '  o: pon {"tiktokUsername": "Leo.ovh"} en config.json'
+        'Usa: TIKTOK_USERNAME=leo.ovh node bridge.js\n' +
+        '  o: node bridge.js --username=leo.ovh\n' +
+        '  o: pon {"tiktokUsername": "leo.ovh"} en config.json'
     );
     process.exit(2);
   }
@@ -305,8 +305,8 @@ async function main() {
   function scheduleOfflineRetry() {
     if (stopped || offlineRetryTimer) return;
     if (!readControl().enabled) return;
-    log('Leo.ovh no está en vivo ahora. Quedo esperando y reintento en 90 s.');
-    writeStatus('waiting', 'esperando que Leo.ovh empiece su live (reintento en 90 s)');
+    log('leo.ovh no está en vivo ahora. Quedo esperando y reintento en 90 s.');
+    writeStatus('waiting', 'esperando que leo.ovh empiece su live (reintento en 90 s)');
     offlineRetryTimer = setTimeout(() => {
       offlineRetryTimer = null;
       reconnectAttempts = 0;

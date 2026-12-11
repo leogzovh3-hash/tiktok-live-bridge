@@ -19,7 +19,7 @@
 #   - LIKE, GIFT y comentarios de bando: solo se reenvían los comentarios
 #     que son exactamente "A" (rosado) o "B" (azul), para elegir equipo.
 #     El resto del chat no se reenvía.
-#   - Cada like = 1 daño + 2 vida. Likes en ráfagas: se juntan 2 s por
+#   - Cada like = 0,1 daño + 1 vida. Likes en ráfagas: se juntan 2 s por
 #     usuario y se parten en trozos de max 20.
 #   - Rosa (giftId 5655 o nombre Rose/Rosa) = 25 ataque + 50 vida por unidad.
 #     Otros regalos no suman daño/vida. Los regalos se envían al terminar
@@ -188,8 +188,8 @@ def append_event(ev):
     if ev.get("nickname"):
         entry["nickname"] = str(ev["nickname"])[:40]
     if ev["eventType"] == "like":
-        entry["damage"] = count * 1
-        entry["life"] = count * 2
+        entry["damage"] = count * 0.1
+        entry["life"] = count * 1
     if ev["eventType"] == "gift":
         if ev.get("giftId") is not None and str(ev["giftId"]) != "":
             entry["giftId"] = str(ev["giftId"])[:64]
@@ -307,7 +307,7 @@ async def flush_likes():
                     "count": chunk,
                 })
                 await broadcast_event(entry)
-                log(f"LIKE en vivo: @{username} x{chunk} (1 daño + 2 vida por like)")
+                log(f"LIKE en vivo: @{username} x{chunk} (0,1 daño + 1 vida por like)")
 
 
 async def on_like(event):

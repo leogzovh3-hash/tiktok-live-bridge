@@ -16,7 +16,9 @@
 #   {"type": "status", ...} con su estado.
 #
 # Reglas (iguales que en queue.js del puente JS):
-#   - Solo LIKE y GIFT (sin comentarios).
+#   - LIKE, GIFT y comentarios de bando: solo se reenvían los comentarios
+#     que son exactamente "A" (rosado) o "B" (azul), para elegir equipo.
+#     El resto del chat no se reenvía.
 #   - Cada like = 1 daño + 2 vida. Likes en ráfagas: se juntan 2 s por
 #     usuario y se parten en trozos de max 20.
 #   - Rosa (giftId 5655 o nombre Rose/Rosa) = 25 ataque + 50 vida por unidad.
@@ -200,6 +202,8 @@ def append_event(ev):
             entry["damage"] = ev["damage"]
         if ev.get("life") is not None:
             entry["life"] = ev["life"]
+    if ev["eventType"] == "comment":
+        entry["comment"] = str(ev.get("comment") or "")[:10]
     try:
         with open(EVENTS_FILE, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -382,6 +386,29 @@ async def on_gift(event):
     write_status("live", "escuchando el Live")
 
 
+async def on_comment(event):
+    text = getattr(event, "comment", None)
+    if text is None:
+        text = getattr(event, "text", None) or getattr(event, "content", None) or ""
+    choice = str(text).strip().upper()
+    # Solo la elección de bando: "A" = rosado, "B" = azul. El resto del
+    # chat no se reenvía al juego.
+    if choice not in ("A", "B"):
+        return
+    v = viewer_of(getattr(event, "user", None))
+    entry = append_event({
+        "username": v["username"],
+        "nickname": v["nickname"],
+        "avatarUrl": v["avatarUrl"],
+        "eventType": "comment",
+        "count": 1,
+        "comment": choice,
+    })
+    await broadcast_event(entry)
+    log(f"BANDO en vivo: @{v['username']} eligió {choice} "
+        f"({"rosado" if choice == "A" else "azul"})")
+
+
 # --- Conexión a TikTok (solo con enlace manual) ---
 def is_offline_error(err):
     name = type(err).__name__
@@ -399,7 +426,8 @@ def is_offline_error(err):
 async def tiktok_loop():
     global tiktok_client
     from TikTokLive import TikTokLiveClient
-    from TikTokLive.events import ConnectEvent, DisconnectEvent, LikeEvent, GiftEvent
+    from TikTokLive.events import (CommentEvent, ConnectEvent,
+                                   DisconnectEvent, GiftEvent, LikeEvent)
 
     # Proxy para el WebSocket de TikTok (solo si el entorno lo exige, como
     # esta máquina de pruebas: sin proxy el egress directo falla con
@@ -435,7 +463,7 @@ async def tiktok_loop():
                 nonlocal attempts
                 attempts = 0
                 log(f"¡Conectado al LIVE! Room ID: {room_id}. "
-                    "Escuchando likes y regalos (sin comentarios)...")
+                    "Escuchando likes, regalos y comentarios A/B...")
                 write_status("live", f"roomId {room_id}")
 
             @client.on(DisconnectEvent)
@@ -449,6 +477,10 @@ async def tiktok_loop():
             @client.on(GiftEvent)
             async def _on_gift(event):
                 await on_gift(event)
+
+            @client.on(CommentEvent)
+            async def _on_comment(event):
+                await on_comment(event)
 
             write_status("connecting", "conectando a TikTok...")
             # connect() bloquea hasta que la conexión se cae; start() solo
@@ -602,7 +634,7 @@ async def main():
         current_username = clean(control0["tiktokUsername"])
     log(f"Puente iniciado (Python TikTokLive, tiempo real por WS). Usuario: @{current_username}. "
         f"Llave Euler: {'sí' if SIGN_KEY else 'NO (sin firma, la conexión fallará)'}. "
-        "Likes + regalos, sin comentarios. Sin Enlazar manual no conecta a TikTok. "
+        "Likes + regalos + comentarios A/B. Sin Enlazar manual no conecta a TikTok. "
         "Si no hay live, quedo esperando y reintento cada 90 s.")
     write_status("idle", "esperando Enlazar manual desde el juego")
 

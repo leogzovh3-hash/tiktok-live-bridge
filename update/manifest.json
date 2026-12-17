@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "name": "3.2-autoupdate",
+  "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update/bundle-v2.zip.b64",
+  "sha256": "c4323ab97965c0d3df75672c8c7aa7c6c73af1eb1943fd684d9a726c3d38d7c7",
+  "size": 1552445,
+  "minNativeVersionCode": 15,
+  "publishedAt": "2026-12-17T18:03:38Z",
+  "signature": "rad/wUTU5lFwlrflv2Ownndb4NmJ9OH2/DefWpLZkeyWYUBzASl5EjG8ju0iJ74GIJOyt3p4ZcASSDQiPV4awTpQC2J0zZiwk25sCrzKjSiuW9SjgGWgVjGf9m1yhXWQaVNb6bSXIlzoO06rR1iP15GuUX3ndwOMVYLtxxvYxzqQnEHYBQhjcMVXytl2v37qst5rkTi/Kay4Ej2No7rpYkw0rFQ5TDEsdkm4ZnABMslOycVtFquCLac81QXATli7yVcQ5PmMplrCaWcgBB1atHZkBMXHuIl50harz2P4+WPt1D8/rZCq6vwNSQepz/5y2/EaZZSoQX7VGM0bSRLKzP0yia2rlSWXUB7k0PQSGULBJj2UrT9pS/vnGJ3M3YzA6FooDbw6YU5shbEVsOMyK7V7CaEVjaJfeJjmlkq8Pd5FaqxDxjGOvcNzeZsl6X6QpbL1fE6s9wkuuTOfszs8aDPT2JnadkKdpQXS1sL10ezeMQvnxb6+qFbHmW5XsGTO"
+}

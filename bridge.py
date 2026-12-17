@@ -3,9 +3,9 @@
 # Cada cliente que toca Enlazar manda {"type":"link","username":"<nick>"} y
 # obtiene una sesión aislada: una conexión TikTokLive propia para ese nick y
 # eventos entregados SOLO a ese cliente. Hasta MAX_SESSIONS (5 por defecto)
-# cuentas distintas a la vez. Si otro cliente enlaza el mismo nick, toma el
-# relevo de la sesión (el anterior se cierra) sin duplicar la conexión a
-# TikTok ni consumir otra firma Euler.
+# cuentas distintas a la vez. Un duplicado activo se rechaza y nunca
+# reemplaza al cliente enlazado. El nick protegido (leo.ovh) exige además
+# la clave propietaria, verificada contra OWNER_KEY_SHA256 del entorno.
 #
 # Interfaz compatible con el juego/APK actuales:
 #   GET /health -> estado agregado + lista de sesiones (nick y estado).
@@ -23,6 +23,8 @@
 # EVENTS_LOG=1 para auditar en events.jsonl (def. apagado: evita E/S por
 # evento con varias sesiones).
 import asyncio
+import hashlib
+import hmac
 import json
 import os
 import random
@@ -35,7 +37,7 @@ from datetime import datetime, timezone
 from aiohttp import web
 
 SERVICE = "tiktok-live-bridge"
-VERSION = "multiaccount-v1"
+VERSION = "multiaccount-v2-owner-key"
 FLUSH_MS = 2000
 OFFLINE_RETRY_SEC = 90
 MAX_CHUNK = 20
@@ -50,6 +52,8 @@ STARTED_AT = time.time()
 DIR = os.path.dirname(os.path.abspath(__file__))
 EVENTS_FILE = os.path.join(DIR, "events.jsonl")
 DEFAULT_USERNAME = (os.environ.get("TIKTOK_USERNAME") or "leo.ovh").strip().lstrip("@").lower()
+PROTECTED_USERNAME = (os.environ.get("PROTECTED_USERNAME") or "leo.ovh").strip().lstrip("@").lower()
+OWNER_KEY_SHA256 = (os.environ.get("OWNER_KEY_SHA256") or "").strip().lower()
 
 SIGN_KEY = os.environ.get("EULER_API_KEY") or os.environ.get("SIGN_API_KEY") or ""
 if SIGN_KEY:
@@ -69,6 +73,13 @@ def log(msg):
 def normalize_username(u):
     s = str(u or "").strip().lstrip("@").lower()
     return s if USERNAME_RE.match(s) else None
+
+
+def owner_key_valid(raw_key):
+    if not OWNER_KEY_SHA256:
+        return False
+    candidate = hashlib.sha256(str(raw_key or "").encode("utf-8")).hexdigest()
+    return hmac.compare_digest(candidate, OWNER_KEY_SHA256)
 
 
 def sanitize_username(u):
@@ -432,7 +443,7 @@ async def detach(ws, notify=False):
         await stop_session(session)
 
 
-async def link_client(ws, raw_username):
+async def link_client(ws, raw_username, owner_key=None):
     username = normalize_username(raw_username) or (
         DEFAULT_USERNAME if not str(raw_username or "").strip() else None)
     if username is None:
@@ -440,6 +451,15 @@ async def link_client(ws, raw_username):
                              "detail": "nick de TikTok no válido", "linked": False,
                              "username": str(raw_username or "")[:30],
                              "multiAccount": True, "version": VERSION})
+        return
+    if username == PROTECTED_USERNAME and not owner_key_valid(owner_key):
+        await send_json(ws, {"type": "status", "state": "error",
+                             "detail": "clave propietaria requerida o incorrecta",
+                             "detailCode": "owner_key_required",
+                             "linked": False, "username": username,
+                             "hostUsername": username,
+                             "multiAccount": True, "version": VERSION})
+        log(f"[{username}] rechazado: clave propietaria ausente o incorrecta.")
         return
     async with sessions_lock:
         current = ws_session.get(ws)
@@ -450,23 +470,14 @@ async def link_client(ws, raw_username):
             await detach(ws)
         session = sessions.get(username)
         if session is not None:
-            # Mismo nick: relevo controlado. Se cierra el cliente anterior y
-            # se reutiliza la misma conexión TikTok (sin otra firma Euler).
-            for old in list(session.clients):
-                ws_session.pop(old, None)
-                await send_json(old, {"type": "status", "state": "idle",
-                                      "detail": "otro cliente enlazó este nick",
-                                      "linked": False, "username": username,
-                                      "hostUsername": username,
-                                      "multiAccount": True, "version": VERSION})
-                try:
-                    await old.close(code=4001, message=b"duplicate username")
-                except Exception:
-                    pass
-            session.clients = {ws}
-            ws_session[ws] = session
-            log(f"[{username}] relevo de cliente (mismo nick).")
-            await send_status(session)
+            # Duplicado activo: nunca reemplaza al cliente ya enlazado.
+            await send_json(ws, {"type": "status", "state": "error",
+                                 "detail": "este nick ya está enlazado",
+                                 "detailCode": "duplicate_active",
+                                 "linked": False, "username": username,
+                                 "hostUsername": username,
+                                 "multiAccount": True, "version": VERSION})
+            log(f"[{username}] rechazado: duplicado activo, sin reemplazo.")
             return
         if len(sessions) >= MAX_SESSIONS:
             await send_json(ws, {"type": "status", "state": "error",
@@ -511,6 +522,8 @@ async def health(request):
         "linked": bool(sessions),
         "wsClients": len(ws_clients),
         "capacity": MAX_SESSIONS,
+        "protectedUsername": PROTECTED_USERNAME,
+        "ownerKeyConfigured": bool(OWNER_KEY_SHA256),
         "activeSessions": len(sessions),
         "sessions": [{"username": s.username, "state": s.state,
                       "detail": s.detail, "clients": len(s.clients),
@@ -542,7 +555,7 @@ async def websocket_handler(request):
             except Exception:
                 continue
             if data.get("type") == "link":
-                await link_client(ws, data.get("username"))
+                await link_client(ws, data.get("username"), data.get("ownerKey"))
             elif data.get("type") == "unlink":
                 await detach(ws, notify=True)
             elif data.get("type") == "ping":
@@ -569,7 +582,8 @@ async def root(request):
 async def main():
     global stop_requested
     log(f"Puente MULTICUENTA iniciado ({VERSION}, capacidad {MAX_SESSIONS}). "
-        f"Nick por defecto @{DEFAULT_USERNAME}. Llave Euler: "
+        f"Nick por defecto @{DEFAULT_USERNAME}. Protegido @{PROTECTED_USERNAME} "
+        f"(clave propietaria: {'sí' if OWNER_KEY_SHA256 else 'NO CONFIGURADA, fail-closed'}). Llave Euler: "
         f"{'sí' if SIGN_KEY else 'NO (sin firma, la conexión fallará)'}. "
         "Sin Enlazar manual no conecta a TikTok.")
     asyncio.ensure_future(flush_likes())

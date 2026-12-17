@@ -1,36 +1,27 @@
-# bridge.py — Puente TikTok Live -> juego (Python, TikTokLive v7).
+# bridge.py — Puente TikTok Live -> juego (Python, TikTokLive v7), MULTICUENTA.
 #
-# Reemplaza a bridge.js (Node + tiktok-live-connector) porque la ruta de
-# firma de Euler Stream que usa la librería JS exige plan Business, mientras
-# que la librería Python TikTokLive v7 firma con una llave gratis del plan
-# Community de Euler Stream.
+# Cada cliente que toca Enlazar manda {"type":"link","username":"<nick>"} y
+# obtiene una sesión aislada: una conexión TikTokLive propia para ese nick y
+# eventos entregados SOLO a ese cliente. Hasta MAX_SESSIONS (5 por defecto)
+# cuentas distintas a la vez. Si otro cliente enlaza el mismo nick, toma el
+# relevo de la sesión (el anterior se cierra) sin duplicar la conexión a
+# TikTok ni consumir otra firma Euler.
 #
-# Misma interfaz externa que bridge.js, para que el juego NO necesite cambios:
-#   GET /health -> {"ok": true, "service": "tiktok-live-bridge",
-#                   "username": ..., "bridgeState": ..., "linked": ...,
-#                   "wsClients": ..., "uptimeSec": ...}
-#   WS en / : el juego manda {"type": "link", "username": ...} al tocar
-#   Enlazar y {"type": "unlink"} al tocar Desconectar. Solo después de
-#   "link" el puente conecta a TikTok; al quitar el último cliente enlazado
-#   se desconecta. El puente empuja {"type": "event", ...} en tiempo real y
-#   {"type": "status", ...} con su estado.
+# Interfaz compatible con el juego/APK actuales:
+#   GET /health -> estado agregado + lista de sesiones (nick y estado).
+#   WS en / : hello/link/unlink/status/event como antes; status y event
+#   incluyen además hostUsername (el nick anfitrión de esa sesión).
+# Enlace 100% manual: sin "link" no se conecta a TikTok; al Desconectar o
+# cerrarse el WS se cierra esa sesión sin afectar a las demás.
 #
-# Reglas (iguales que en queue.js del puente JS):
-#   - LIKE, GIFT y comentarios de bando: solo se reenvían los comentarios
-#     que son exactamente "A" (rosado) o "B" (azul), para elegir equipo.
-#     El resto del chat no se reenvía.
-#   - Cada like = 0,1 daño + 1 vida. Likes en ráfagas: se juntan 2 s por
-#     usuario y se parten en trozos de max 20.
-#   - Rosa (giftId 5655 o nombre Rose/Rosa) = 25 ataque + 50 vida por unidad.
-#     Otros regalos no suman daño/vida. Los regalos se envían al terminar
-#     la racha (repeat_end).
-#   - Cada Quiéreme lo detecta el juego por giftName.
-#   - avatarUrl: foto de perfil (se prefiere 100x100 webp), null si no hay.
+# Reglas de eventos (sin cambios): likes agrupados 2 s por usuario en trozos
+# de máx. 20 (0,1 ataque + 1 vida por like en el evento), regalos al terminar
+# la racha con giftName/diamondCount, comentarios solo "A"/"B".
 #
-# Variables de entorno:
-#   TIKTOK_USERNAME (o --username=, o config.json tiktokUsername)
-#   EULER_API_KEY (o SIGN_API_KEY): llave gratis de Euler Stream (Community).
-#   PORT (lo fija Render) o BRIDGE_WS_PORT.
+# Entorno: EULER_API_KEY/SIGN_API_KEY, PORT, TIKTOK_USERNAME (nick por
+# defecto si el cliente no manda ninguno), MAX_SESSIONS (def. 5),
+# EVENTS_LOG=1 para auditar en events.jsonl (def. apagado: evita E/S por
+# evento con varias sesiones).
 import asyncio
 import json
 import os
@@ -44,28 +35,40 @@ from datetime import datetime, timezone
 from aiohttp import web
 
 SERVICE = "tiktok-live-bridge"
+VERSION = "multiaccount-v1"
 FLUSH_MS = 2000
 OFFLINE_RETRY_SEC = 90
 MAX_CHUNK = 20
 ROSE_GIFT_ID = "5655"
 ROSE_DAMAGE = 25
 ROSE_LIFE = 50
+MAX_SESSIONS = max(1, int(os.environ.get("MAX_SESSIONS") or 5))
+EVENTS_LOG = os.environ.get("EVENTS_LOG") == "1"
+USERNAME_RE = re.compile(r"^[a-z0-9._]{2,24}$")
 
 STARTED_AT = time.time()
 DIR = os.path.dirname(os.path.abspath(__file__))
-CONFIG_FILE = os.path.join(DIR, "config.json")
-CONTROL_FILE = os.path.join(DIR, "control.json")
-STATUS_FILE = os.path.join(DIR, "status.json")
 EVENTS_FILE = os.path.join(DIR, "events.jsonl")
+DEFAULT_USERNAME = (os.environ.get("TIKTOK_USERNAME") or "leo.ovh").strip().lstrip("@").lower()
+
+SIGN_KEY = os.environ.get("EULER_API_KEY") or os.environ.get("SIGN_API_KEY") or ""
+if SIGN_KEY:
+    os.environ["SIGN_API_KEY"] = SIGN_KEY
+
+stop_requested = False
+ws_clients = set()
+sessions = {}          # username -> Session
+ws_session = {}        # ws -> Session
+sessions_lock = asyncio.Lock()
 
 
 def log(msg):
-    line = f"[{datetime.now(timezone.utc).isoformat()}] {msg}"
-    print(line, flush=True)
+    print(f"[{datetime.now(timezone.utc).isoformat()}] {msg}", flush=True)
 
 
-def clean(u):
-    return str(u or "").strip().lstrip("@")
+def normalize_username(u):
+    s = str(u or "").strip().lstrip("@").lower()
+    return s if USERNAME_RE.match(s) else None
 
 
 def sanitize_username(u):
@@ -73,83 +76,60 @@ def sanitize_username(u):
     return s or "anon"
 
 
-def get_username():
-    if os.environ.get("TIKTOK_USERNAME"):
-        return clean(os.environ["TIKTOK_USERNAME"])
-    for a in sys.argv[1:]:
-        if a.startswith("--username="):
-            return clean(a.split("=", 1)[1])
+class Session:
+    __slots__ = ("username", "clients", "state", "detail", "task", "client",
+                 "pending_likes", "stopping", "room_id", "created_at")
+
+    def __init__(self, username):
+        self.username = username
+        self.clients = set()
+        self.state = "connecting"
+        self.detail = "conectando a TikTok..."
+        self.task = None
+        self.client = None
+        self.pending_likes = {}
+        self.stopping = False
+        self.room_id = None
+        self.created_at = time.time()
+
+
+async def send_json(ws, payload):
     try:
-        with open(CONFIG_FILE, encoding="utf-8") as f:
-            cfg = json.load(f)
-        if cfg.get("tiktokUsername"):
-            return clean(cfg["tiktokUsername"])
-    except Exception as e:
-        log(f"No se pudo leer config.json: {e}")
-    return ""
-
-
-USERNAME = get_username()
-
-# La llave de Euler va por SIGN_API_KEY (la librería Python la lee de ahí).
-SIGN_KEY = os.environ.get("EULER_API_KEY") or os.environ.get("SIGN_API_KEY") or ""
-if SIGN_KEY:
-    os.environ["SIGN_API_KEY"] = SIGN_KEY
-
-# --- Estado ---
-state = {"state": "idle", "detail": "esperando Enlazar manual desde el juego"}
-ws_clients = set()
-linked_clients = set()
-current_username = USERNAME
-tiktok_task = None
-tiktok_client = None
-stop_requested = False
-
-
-def read_control():
-    try:
-        with open(CONTROL_FILE, encoding="utf-8") as f:
-            return json.load(f)
+        await asyncio.wait_for(ws.send_json(payload), timeout=5)
+        return True
     except Exception:
-        return {"enabled": False, "tiktokUsername": ""}
+        return False
 
 
-def write_control(enabled):
+def status_payload(session):
+    return {
+        "type": "status",
+        "state": session.state,
+        "detail": session.detail,
+        "linked": bool(session.clients),
+        "username": session.username,
+        "hostUsername": session.username,
+        "multiAccount": True,
+        "version": VERSION,
+    }
+
+
+async def send_status(session):
+    payload = status_payload(session)
+    for ws in list(session.clients):
+        await send_json(ws, payload)
+
+
+def set_state(session, state, detail):
+    session.state = state
+    session.detail = detail
     try:
-        cur = read_control()
-        nxt = {
-            **cur,
-            "enabled": bool(enabled),
-            "tiktokUsername": cur.get("tiktokUsername") or current_username or "leo.ovh",
-            "updatedAt": datetime.now(timezone.utc).isoformat(),
-            "updatedBy": "bridge-py",
-        }
-        with open(CONTROL_FILE, "w", encoding="utf-8") as f:
-            f.write(json.dumps(nxt, indent=2) + "\n")
-        return nxt
-    except Exception as e:
-        log(f"No se pudo escribir control.json: {e}")
-        return None
-
-
-def write_status(new_state, detail):
-    global state
-    state = {"state": new_state, "detail": detail}
-    try:
-        with open(STATUS_FILE, "w", encoding="utf-8") as f:
-            f.write(json.dumps(
-                {"state": new_state, "detail": detail, "username": current_username,
-                 "updatedAt": datetime.now(timezone.utc).isoformat()}, indent=2) + "\n")
-    except Exception:
-        pass
-    try:
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop().create_task(send_status(session))
     except RuntimeError:
-        return
-    loop.create_task(broadcast_status())
+        pass
 
 
-# --- Eventos hacia el juego (mismo formato que queue.js) ---
+# --- Eventos (mismo formato de siempre + hostUsername) ---
 def chunk_count(total, mx=MAX_CHUNK):
     n = max(1, int(total or 1))
     out = []
@@ -161,26 +141,18 @@ def chunk_count(total, mx=MAX_CHUNK):
 
 
 def is_rose(gift_name, gift_id):
-    name = str(gift_name or "").strip().lower()
-    if name in ("rose", "rosa"):
-        return True
-    return str(gift_id or "").strip() == ROSE_GIFT_ID
+    return str(gift_name or "").strip().lower() in ("rose", "rosa") \
+        or str(gift_id or "").strip() == ROSE_GIFT_ID
 
 
-def gift_combat_values(gift_name, gift_id, count):
-    n = max(1, min(20, int(count or 1)))
-    if not is_rose(gift_name, gift_id):
-        return {}
-    return {"damage": n * ROSE_DAMAGE, "life": n * ROSE_LIFE}
-
-
-def append_event(ev):
+def append_event(session, ev):
     count = max(1, min(20, int(ev.get("count") or 1)))
     entry = {
         "id": f"{int(time.time() * 1000)}-{random.randrange(36 ** 6):x}",
         "ts": datetime.now(timezone.utc).isoformat(),
         "status": "pending",
         "username": sanitize_username(ev.get("username")),
+        "hostUsername": session.username,
         "eventType": ev["eventType"],
         "count": count,
         "avatarUrl": ev.get("avatarUrl") or None,
@@ -204,51 +176,29 @@ def append_event(ev):
             entry["life"] = ev["life"]
     if ev["eventType"] == "comment":
         entry["comment"] = str(ev.get("comment") or "")[:10]
-    try:
-        with open(EVENTS_FILE, "a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    except Exception:
-        pass
+    if EVENTS_LOG:
+        try:
+            with open(EVENTS_FILE, "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
     return entry
 
 
-async def broadcast(msg):
-    if not ws_clients:
-        return
-    text = json.dumps(msg, ensure_ascii=False)
-    for ws in list(ws_clients):
-        try:
-            await ws.send_str(text)
-        except Exception:
-            pass
-
-
-async def broadcast_event(entry):
-    await broadcast({"type": "event", **entry})
-
-
-async def broadcast_status():
-    await broadcast({
-        "type": "status",
-        "state": state["state"],
-        "detail": state["detail"],
-        "linked": len(linked_clients) > 0,
-        "username": current_username or "leo.ovh",
-    })
+async def send_event(session, entry):
+    payload = {"type": "event", **entry}
+    for ws in list(session.clients):
+        await send_json(ws, payload)
 
 
 # --- Extracción del espectador (TikTokLive v7) ---
 def pick_avatar_url(urls):
-    if not urls:
-        return None
-    strings = [u for u in urls if isinstance(u, str) and u]
+    strings = [u for u in (urls or []) if isinstance(u, str) and u]
     if not strings:
         return None
-    for pred in (
-        lambda u: "100x100" in u and ".webp" in u,
-        lambda u: "100x100" in u and ".jpeg" in u,
-        lambda u: "shrink" not in u,
-    ):
+    for pred in (lambda u: "100x100" in u and ".webp" in u,
+                 lambda u: "100x100" in u and ".jpeg" in u,
+                 lambda u: "shrink" not in u):
         for u in strings:
             if pred(u):
                 return u
@@ -258,19 +208,13 @@ def pick_avatar_url(urls):
 def avatar_url_of(user):
     if user is None:
         return None
-    candidates = []
     for key in ("avatar_large", "avatar_medium", "avatar_thumb"):
         model = getattr(user, key, None)
-        if model is None:
-            continue
-        urls = getattr(model, "url_list", None) or getattr(model, "urlList", None)
+        urls = getattr(model, "url_list", None) or getattr(model, "urlList", None) if model else None
         if isinstance(urls, (list, tuple)):
             picked = pick_avatar_url(list(urls))
-            if picked:
-                candidates.append(picked)
-    for url in candidates:
-        if isinstance(url, str) and re.match(r"^https?://", url.strip()):
-            return url.strip()[:500]
+            if picked and re.match(r"^https?://", picked.strip()):
+                return picked.strip()[:500]
     return None
 
 
@@ -279,69 +223,47 @@ def viewer_of(user):
         return {"username": "anon", "nickname": None, "avatarUrl": None}
     unique = getattr(user, "unique_id", None) or getattr(user, "display_id", None) or "anon"
     nick = getattr(user, "nickname", None) or None
-    return {
-        "username": sanitize_username(unique),
-        "nickname": str(nick)[:40] if nick else None,
-        "avatarUrl": avatar_url_of(user),
-    }
+    return {"username": sanitize_username(unique),
+            "nickname": str(nick)[:40] if nick else None,
+            "avatarUrl": avatar_url_of(user)}
 
 
-# --- Acumulador de likes (2 s por usuario, trozos de max 20) ---
-pending_likes = {}
-
-
+# --- Likes agrupados por sesión ---
 async def flush_likes():
     while not stop_requested:
         await asyncio.sleep(FLUSH_MS / 1000)
-        if not pending_likes:
-            continue
-        batch = dict(pending_likes)
-        pending_likes.clear()
-        for username, info in batch.items():
-            for chunk in chunk_count(info["count"]):
-                entry = append_event({
-                    "username": username,
-                    "nickname": info.get("nickname"),
-                    "avatarUrl": info.get("avatarUrl"),
-                    "eventType": "like",
-                    "count": chunk,
-                })
-                await broadcast_event(entry)
-                log(f"LIKE en vivo: @{username} x{chunk} (0,1 daño + 1 vida por like)")
+        for session in list(sessions.values()):
+            if not session.pending_likes or not session.clients:
+                continue
+            batch = dict(session.pending_likes)
+            session.pending_likes.clear()
+            for username, info in batch.items():
+                for chunk in chunk_count(info["count"]):
+                    await send_event(session, append_event(session, {
+                        "username": username, "nickname": info.get("nickname"),
+                        "avatarUrl": info.get("avatarUrl"),
+                        "eventType": "like", "count": chunk}))
 
 
-async def on_like(event):
+async def on_like(session, event):
     try:
         n = int(getattr(event, "count", 0) or 0)
     except Exception:
         n = 0
-    # Registro crudo: qué manda TikTok exactamente (count de esta ráfaga
-    # y total acumulado del usuario), para diagnosticar si los likes
-    # dejan de llegar desde TikTok.
-    _u = getattr(event, "user", None)
-    log(f"LIKE crudo de TikTok: @{getattr(_u, 'unique_id', None) or getattr(_u, 'display_id', None) or '?'} "
-        f"count={getattr(event, 'count', None)} total={getattr(event, 'total', None)}")
     if n <= 0:
         n = 1
     v = viewer_of(getattr(event, "user", None))
-    cur = pending_likes.get(v["username"]) or {
+    cur = session.pending_likes.get(v["username"]) or {
         "count": 0, "avatarUrl": v["avatarUrl"], "nickname": v["nickname"]}
     cur["count"] += n
     if v["avatarUrl"]:
         cur["avatarUrl"] = v["avatarUrl"]
     if v["nickname"]:
         cur["nickname"] = v["nickname"]
-    pending_likes[v["username"]] = cur
+    session.pending_likes[v["username"]] = cur
 
 
-async def on_gift(event):
-    _gu = getattr(event, "user", None)
-    log(f"GIFT crudo de TikTok: @{getattr(_gu, 'unique_id', None) or getattr(_gu, 'display_id', None) or '?'} "
-        f"gift_id={getattr(event, 'gift_id', None)} "
-        f"nombre={getattr(getattr(event, 'gift', None), 'name', None)} "
-        f"repeat_count={getattr(event, 'repeat_count', None)} "
-        f"combo_count={getattr(event, 'combo_count', None)} "
-        f"repeat_end={getattr(event, 'repeat_end', None)}")
+async def on_gift(session, event):
     gift = getattr(event, "gift", None)
     gift_id = getattr(event, "gift_id", None)
     if gift is not None:
@@ -350,230 +272,267 @@ async def on_gift(event):
         diamonds = int(getattr(gift, "diamond_count", 0) or 0)
         streakable = bool(getattr(gift, "streakable", False))
     else:
-        gift_name = "Regalo"
-        diamonds = 0
-        streakable = False
-    repeat_end = int(getattr(event, "repeat_end", 0) or 0)
-    # Solo al terminar la racha (como el puente JS). Los regalos que no
-    # son de racha llegan con repeat_end en 1 y se envían igual.
-    if streakable and not repeat_end:
+        gift_name, diamonds, streakable = "Regalo", 0, False
+    if streakable and not int(getattr(event, "repeat_end", 0) or 0):
         return
-    total = int(getattr(event, "repeat_count", 0) or getattr(event, "combo_count", 0) or 1)
-    total = max(1, total)
+    total = max(1, int(getattr(event, "repeat_count", 0)
+                       or getattr(event, "combo_count", 0) or 1))
     v = viewer_of(getattr(event, "user", None))
-    combat = gift_combat_values(gift_name, gift_id, min(20, total))
+    rose = is_rose(gift_name, gift_id)
+    base = min(20, total)
     for chunk in chunk_count(total):
-        ev = {
-            "username": v["username"],
-            "nickname": v["nickname"],
-            "avatarUrl": v["avatarUrl"],
-            "eventType": "gift",
-            "count": chunk,
-            "giftId": gift_id,
-            "giftName": str(gift_name)[:80],
-            "diamondCount": diamonds,
-        }
-        if combat:
-            base = min(20, total)
-            ev["damage"] = round(combat["damage"] / base * chunk)
-            ev["life"] = round(combat["life"] / base * chunk)
-        entry = append_event(ev)
-        await broadcast_event(entry)
-    rose_note = ""
-    if combat:
-        rose_note = f" (ROSA: +{combat['damage']} ataque +{combat['life']} vida en total)"
-    log(f"REGALO en vivo: @{v['username']} x{total} {gift_name}{rose_note}")
-    write_status("live", "escuchando el Live")
+        ev = {"username": v["username"], "nickname": v["nickname"],
+              "avatarUrl": v["avatarUrl"], "eventType": "gift", "count": chunk,
+              "giftId": gift_id, "giftName": str(gift_name)[:80],
+              "diamondCount": diamonds}
+        if rose:
+            ev["damage"] = round(base * ROSE_DAMAGE / base * chunk)
+            ev["life"] = round(base * ROSE_LIFE / base * chunk)
+        await send_event(session, append_event(session, ev))
+    log(f"[{session.username}] REGALO @{v['username']} x{total} {gift_name}")
 
 
-async def on_comment(event):
+async def on_comment(session, event):
     text = getattr(event, "comment", None)
     if text is None:
         text = getattr(event, "text", None) or getattr(event, "content", None) or ""
     choice = str(text).strip().upper()
-    # Solo la elección de bando: "A" = rosado, "B" = azul. El resto del
-    # chat no se reenvía al juego.
     if choice not in ("A", "B"):
         return
     v = viewer_of(getattr(event, "user", None))
-    entry = append_event({
-        "username": v["username"],
-        "nickname": v["nickname"],
-        "avatarUrl": v["avatarUrl"],
-        "eventType": "comment",
-        "count": 1,
-        "comment": choice,
-    })
-    await broadcast_event(entry)
-    log(f"BANDO en vivo: @{v['username']} eligió {choice} "
-        f"({"rosado" if choice == "A" else "azul"})")
+    await send_event(session, append_event(session, {
+        "username": v["username"], "nickname": v["nickname"],
+        "avatarUrl": v["avatarUrl"], "eventType": "comment",
+        "count": 1, "comment": choice}))
+    log(f"[{session.username}] BANDO @{v['username']} eligió {choice}")
 
 
-# --- Conexión a TikTok (solo con enlace manual) ---
+# --- Conexión TikTok por sesión ---
 def is_offline_error(err):
-    name = type(err).__name__
-    msg = str(err)
-    return (
-        name in ("UserOfflineError", "UserNotFoundError")
-        or "offline" in msg.lower()
-        or "not live" in msg.lower()
-        or "isn't online" in msg.lower()
-        or "no está en vivo" in msg.lower()
-        or "Failed to retrieve Room ID" in msg
-    )
+    msg = str(err).lower()
+    return (type(err).__name__ in ("UserOfflineError", "UserNotFoundError")
+            or "offline" in msg or "not live" in msg or "isn't online" in msg
+            or "failed to retrieve room id" in msg)
 
 
-async def tiktok_loop():
-    global tiktok_client
+def ws_proxy():
+    proxy_url = (os.environ.get("WS_PROXY") or os.environ.get("HTTPS_PROXY")
+                 or os.environ.get("HTTP_PROXY") or "")
+    if not proxy_url:
+        return None
+    try:
+        import httpx
+        return httpx.Proxy(proxy_url)
+    except Exception as e:
+        log(f"No se pudo usar el proxy WS: {e}")
+        return None
+
+
+async def tiktok_loop(session, start_delay=0):
     from TikTokLive import TikTokLiveClient
     from TikTokLive.events import (CommentEvent, ConnectEvent,
                                    DisconnectEvent, GiftEvent, LikeEvent)
-
-    # Proxy para el WebSocket de TikTok (solo si el entorno lo exige, como
-    # esta máquina de pruebas: sin proxy el egress directo falla con
-    # SSL WRONG_VERSION_NUMBER. En Render no hay proxy y va directo).
-    ws_proxy = None
-    proxy_url = (os.environ.get("WS_PROXY") or os.environ.get("HTTPS_PROXY")
-                 or os.environ.get("HTTP_PROXY") or "")
-    if proxy_url:
-        try:
-            import httpx
-            ws_proxy = httpx.Proxy(proxy_url)
-            log(f"Proxy WS activado ({proxy_url.split('@')[-1][:60]}).")
-        except Exception as e:
-            log(f"No se pudo usar el proxy WS: {e}")
-
+    if start_delay:
+        await asyncio.sleep(start_delay)
     attempts = 0
-    while not stop_requested and linked_clients:
+    while not stop_requested and not session.stopping and session.clients:
         attempts += 1
         try:
-            client = TikTokLiveClient(unique_id=current_username, ws_proxy=ws_proxy)
-            tiktok_client = client
-
-            connected_evt = asyncio.Event()
-            room_id_holder = {}
+            client = TikTokLiveClient(unique_id=session.username, ws_proxy=ws_proxy())
+            session.client = client
 
             @client.on(ConnectEvent)
             async def _on_connect(event):
-                room_id = getattr(event, "room_id", None)
-                room_id_holder["id"] = room_id
-                connected_evt.set()
-                # connect() no vuelve mientras dura la conexión: el aviso de
-                # conectado y el estado "live" van aquí, no después de connect().
                 nonlocal attempts
                 attempts = 0
-                log(f"¡Conectado al LIVE! Room ID: {room_id}. "
-                    "Escuchando likes, regalos y comentarios A/B...")
-                write_status("live", f"roomId {room_id}")
+                session.room_id = getattr(event, "room_id", None)
+                log(f"[{session.username}] ¡Conectado al LIVE! Room ID: {session.room_id}")
+                set_state(session, "live", f"roomId {session.room_id}")
 
             @client.on(DisconnectEvent)
             async def _on_disconnect(event):
-                log("Desconectado del LIVE.")
+                log(f"[{session.username}] Desconectado del LIVE.")
 
             @client.on(LikeEvent)
             async def _on_like(event):
-                await on_like(event)
+                await on_like(session, event)
 
             @client.on(GiftEvent)
             async def _on_gift(event):
-                await on_gift(event)
+                await on_gift(session, event)
 
             @client.on(CommentEvent)
             async def _on_comment(event):
-                await on_comment(event)
+                await on_comment(session, event)
 
-            write_status("connecting", "conectando a TikTok...")
-            # connect() bloquea hasta que la conexión se cae; start() solo
-            # crea la tarea y vuelve al instante (eso hacía ciclar el puente
-            # entre "connecting" y "error" sin llegar a conectar nunca).
+            set_state(session, "connecting", "conectando a TikTok...")
             await client.connect()
-            # connect() solo vuelve si se desconecta o falla.
-            tiktok_client = None
-            if stop_requested or not linked_clients:
+            session.client = None
+            if stop_requested or session.stopping or not session.clients:
                 break
-            # Se cayó la conexión sin Desconectar: reintentar con espera.
-            write_status("error", "conexión a TikTok caída, reintentando")
-            await asyncio.sleep(min(5 * max(1, attempts), 30))
+            set_state(session, "error", "conexión a TikTok caída, reintentando")
+            await asyncio.sleep(min(5 * max(1, attempts), 30) + random.uniform(0, 3))
         except asyncio.CancelledError:
             break
         except Exception as err:
-            tiktok_client = None
-            if stop_requested or not linked_clients:
+            session.client = None
+            if stop_requested or session.stopping or not session.clients:
                 break
             if is_offline_error(err):
-                log(f"@{current_username} no está en vivo ahora "
-                    "(no se encontró sala activa). Sigo vivo esperando el live.")
-                write_status("waiting", "esperando que leo.ovh empiece su live (reintento en 90 s)")
-                await asyncio.sleep(OFFLINE_RETRY_SEC)
+                log(f"[{session.username}] no está en vivo; reintento en ~{OFFLINE_RETRY_SEC} s.")
+                set_state(session, "waiting",
+                          f"esperando que {session.username} empiece su live")
+                # Jitter por sesión: 5 cuentas offline no firman todas a la vez.
+                await asyncio.sleep(OFFLINE_RETRY_SEC + random.uniform(0, 20))
                 attempts = 0
             else:
                 msg = str(err)[:300]
-                log(f"No se pudo conectar: {msg}")
-                write_status("error", msg[:120])
-                await asyncio.sleep(min(5 * max(1, attempts), 30))
-    tiktok_client = None
+                log(f"[{session.username}] No se pudo conectar: {msg}")
+                set_state(session, "error", msg[:120])
+                await asyncio.sleep(min(5 * max(1, attempts), 30) + random.uniform(0, 3))
+    session.client = None
 
 
-async def ensure_tiktok_loop():
-    global tiktok_task
-    if tiktok_task is None or tiktok_task.done():
-        tiktok_task = asyncio.ensure_future(tiktok_loop())
-
-
-async def stop_tiktok():
-    global tiktok_task, tiktok_client
-    if tiktok_client is not None:
+async def stop_session(session):
+    session.stopping = True
+    sessions.pop(session.username, None)
+    for ws in list(session.clients):
+        ws_session.pop(ws, None)
+    session.clients.clear()
+    session.pending_likes.clear()
+    if session.client is not None:
         try:
-            # disconnect() es el método documentado; stop() no existe en
-            # TikTokLiveClient y dejaba un RuntimeWarning sin desconectar.
-            await tiktok_client.disconnect()
+            await asyncio.wait_for(session.client.disconnect(), timeout=5)
         except Exception:
             pass
-        tiktok_client = None
-    if tiktok_task is not None:
-        tiktok_task.cancel()
+        session.client = None
+    task = session.task
+    session.task = None
+    if task is not None and task is not asyncio.current_task() and not task.done():
+        task.cancel()
         try:
-            await tiktok_task
-        except asyncio.CancelledError:
+            await task
+        except (asyncio.CancelledError, Exception):
             pass
-        tiktok_task = None
-    write_status("idle", "enlace manual desactivado")
+    log(f"[{session.username}] sesión cerrada. Sesiones activas: {len(sessions)}.")
+
+
+async def detach(ws, notify=False):
+    session = ws_session.pop(ws, None)
+    if session is None:
+        return
+    session.clients.discard(ws)
+    if notify:
+        await send_json(ws, {"type": "status", "state": "idle",
+                             "detail": "enlace manual desactivado", "linked": False,
+                             "username": session.username,
+                             "hostUsername": session.username,
+                             "multiAccount": True, "version": VERSION})
+    if not session.clients:
+        await stop_session(session)
+
+
+async def link_client(ws, raw_username):
+    username = normalize_username(raw_username) or (
+        DEFAULT_USERNAME if not str(raw_username or "").strip() else None)
+    if username is None:
+        await send_json(ws, {"type": "status", "state": "error",
+                             "detail": "nick de TikTok no válido", "linked": False,
+                             "username": str(raw_username or "")[:30],
+                             "multiAccount": True, "version": VERSION})
+        return
+    async with sessions_lock:
+        current = ws_session.get(ws)
+        if current is not None and current.username == username:
+            await send_status(current)
+            return
+        if current is not None:
+            await detach(ws)
+        session = sessions.get(username)
+        if session is not None:
+            # Mismo nick: relevo controlado. Se cierra el cliente anterior y
+            # se reutiliza la misma conexión TikTok (sin otra firma Euler).
+            for old in list(session.clients):
+                ws_session.pop(old, None)
+                await send_json(old, {"type": "status", "state": "idle",
+                                      "detail": "otro cliente enlazó este nick",
+                                      "linked": False, "username": username,
+                                      "hostUsername": username,
+                                      "multiAccount": True, "version": VERSION})
+                try:
+                    await old.close(code=4001, message=b"duplicate username")
+                except Exception:
+                    pass
+            session.clients = {ws}
+            ws_session[ws] = session
+            log(f"[{username}] relevo de cliente (mismo nick).")
+            await send_status(session)
+            return
+        if len(sessions) >= MAX_SESSIONS:
+            await send_json(ws, {"type": "status", "state": "error",
+                                 "detail": f"puente lleno ({MAX_SESSIONS} cuentas)",
+                                 "linked": False, "username": username,
+                                 "hostUsername": username,
+                                 "multiAccount": True, "version": VERSION})
+            log(f"[{username}] rechazado: capacidad {MAX_SESSIONS} alcanzada.")
+            return
+        session = Session(username)
+        session.clients = {ws}
+        sessions[username] = session
+        ws_session[ws] = session
+        # Arranque escalonado: no firmar 5 salas en el mismo instante.
+        delay = max(0, len(sessions) - 1) * 0.7
+        session.task = asyncio.ensure_future(tiktok_loop(session, delay))
+        log(f"[{username}] Enlazar MANUAL: sesión creada "
+            f"({len(sessions)}/{MAX_SESSIONS}).")
+        await send_status(session)
 
 
 # --- Servidor HTTP + WS ---
+def aggregate_state():
+    if not sessions:
+        return "idle"
+    states = {s.state for s in sessions.values()}
+    for candidate in ("live", "connecting", "waiting", "error"):
+        if candidate in states:
+            return candidate
+    return "idle"
+
+
 async def health(request):
     return web.json_response({
         "ok": True,
         "service": SERVICE,
-        "username": current_username,
-        "bridgeState": state["state"],
-        "linked": len(linked_clients) > 0,
+        "version": VERSION,
+        "multiAccount": True,
+        "username": next(iter(sessions), DEFAULT_USERNAME),
+        "defaultUsername": DEFAULT_USERNAME,
+        "bridgeState": aggregate_state(),
+        "linked": bool(sessions),
         "wsClients": len(ws_clients),
+        "capacity": MAX_SESSIONS,
+        "activeSessions": len(sessions),
+        "sessions": [{"username": s.username, "state": s.state,
+                      "detail": s.detail, "clients": len(s.clients),
+                      "roomId": s.room_id} for s in sessions.values()],
         "uptimeSec": int(time.time() - STARTED_AT),
     })
 
 
 async def index(request):
-    return web.Response(text="tiktok-live-bridge: servidor WebSocket en tiempo real "
-                             "para el juego de leo.ovh. El juego se conecta a wss://<este-host>/ "
-                             "y toca Enlazar.")
+    return web.Response(text="tiktok-live-bridge multicuenta: cada cliente enlaza "
+                             "su propio nick de TikTok por wss://<este-host>/ .")
 
 
 async def websocket_handler(request):
-    ws = web.WebSocketResponse()
+    ws = web.WebSocketResponse(heartbeat=30)
     await ws.prepare(request)
     ws_clients.add(ws)
     log(f"Cliente WS conectado ({len(ws_clients)} en total). Esperando Enlazar manual.")
-    try:
-        await ws.send_json({
-            "type": "hello",
-            "service": SERVICE,
-            "username": current_username,
-            "linked": len(linked_clients) > 0,
-            "bridgeState": state["state"],
-        })
-    except Exception:
-        pass
+    await send_json(ws, {"type": "hello", "service": SERVICE, "version": VERSION,
+                         "multiAccount": True, "username": DEFAULT_USERNAME,
+                         "linked": False, "bridgeState": aggregate_state(),
+                         "capacity": MAX_SESSIONS, "activeSessions": len(sessions)})
     try:
         async for msg in ws:
             if msg.type != web.WSMsgType.TEXT:
@@ -583,63 +542,37 @@ async def websocket_handler(request):
             except Exception:
                 continue
             if data.get("type") == "link":
-                was_linked = len(linked_clients) > 0
-                linked_clients.add(ws)
-                log(f"Enlazar MANUAL recibido por WS (usuario: {data.get('username') or current_username}).")
-                write_control(True)
-                if not was_linked:
-                    log("Enlace MANUAL activado desde el juego (ws). Conectando a TikTok...")
-                    await ensure_tiktok_loop()
-                await broadcast_status()
+                await link_client(ws, data.get("username"))
             elif data.get("type") == "unlink":
-                if ws in linked_clients:
-                    linked_clients.discard(ws)
-                    log("Desconectar MANUAL recibido por WS.")
-                    write_control(False)
-                    if not linked_clients:
-                        await stop_tiktok()
-                await broadcast_status()
+                await detach(ws, notify=True)
+            elif data.get("type") == "ping":
+                session = ws_session.get(ws)
+                if session is not None:
+                    await send_status(session)
+                else:
+                    await send_json(ws, {"type": "pong", "version": VERSION,
+                                         "multiAccount": True})
     finally:
         ws_clients.discard(ws)
-        if ws in linked_clients:
-            linked_clients.discard(ws)
-            log("Cliente WS enlazado se desconectó.")
-            if not linked_clients:
-                await stop_tiktok()
-        else:
-            log(f"Cliente WS desconectado ({len(ws_clients)} restantes).")
+        await detach(ws)
+        log(f"Cliente WS desconectado ({len(ws_clients)} restantes, "
+            f"{len(sessions)} sesiones).")
     return ws
 
 
 async def root(request):
-    # El juego se conecta a wss://<host>/ (raíz): si es upgrade WS, WS;
-    # si es HTTP normal, el texto de presentación.
     if request.headers.get("Upgrade", "").lower() == "websocket":
         return await websocket_handler(request)
     return await index(request)
 
 
 async def main():
-    global current_username, stop_requested
-    if not current_username:
-        print("ERROR: falta el usuario de TikTok.\n"
-              "Usa: TIKTOK_USERNAME=leo.ovh python bridge.py\n"
-              "  o: python bridge.py --username=leo.ovh\n"
-              '  o: pon {"tiktokUsername": "leo.ovh"} en config.json',
-              file=sys.stderr)
-        sys.exit(2)
-    # El control del botón discreto manda sobre el usuario configurado.
-    control0 = read_control()
-    if control0.get("tiktokUsername"):
-        current_username = clean(control0["tiktokUsername"])
-    log(f"Puente iniciado (Python TikTokLive, tiempo real por WS). Usuario: @{current_username}. "
-        f"Llave Euler: {'sí' if SIGN_KEY else 'NO (sin firma, la conexión fallará)'}. "
-        "Likes + regalos + comentarios A/B. Sin Enlazar manual no conecta a TikTok. "
-        "Si no hay live, quedo esperando y reintento cada 90 s.")
-    write_status("idle", "esperando Enlazar manual desde el juego")
-
+    global stop_requested
+    log(f"Puente MULTICUENTA iniciado ({VERSION}, capacidad {MAX_SESSIONS}). "
+        f"Nick por defecto @{DEFAULT_USERNAME}. Llave Euler: "
+        f"{'sí' if SIGN_KEY else 'NO (sin firma, la conexión fallará)'}. "
+        "Sin Enlazar manual no conecta a TikTok.")
     asyncio.ensure_future(flush_likes())
-
     app = web.Application()
     app.router.add_get("/health", health)
     app.router.add_get("/healthz", health)
@@ -647,25 +580,20 @@ async def main():
     runner = web.AppRunner(app)
     await runner.setup()
     port = int(os.environ.get("PORT") or os.environ.get("BRIDGE_WS_PORT") or 8000)
-    site = web.TCPSite(runner, "0.0.0.0", port)
-    await site.start()
-    log(f"Servidor WS en tiempo real listo en puerto {port} (health en /health). "
-        "El juego se conecta a wss://<este-host>/ .")
+    await web.TCPSite(runner, "0.0.0.0", port).start()
+    log(f"Servidor WS listo en puerto {port} (health en /health).")
 
     stop_event = asyncio.Event()
-
-    def _signal(*_):
-        stop_event.set()
-
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
-            loop.add_signal_handler(sig, _signal)
+            loop.add_signal_handler(sig, stop_event.set)
         except NotImplementedError:
             pass
     await stop_event.wait()
     stop_requested = True
-    await stop_tiktok()
+    for session in list(sessions.values()):
+        await stop_session(session)
     await runner.cleanup()
 
 

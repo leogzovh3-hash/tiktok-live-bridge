@@ -1,90 +1,90 @@
 {
   "format": 1,
-  "version": 20,
-  "name": "arena-ancha",
-  "sha256": "b380488244bac361293f3ccd596b897fbf963c3061476930b664ca0179f2ba17",
-  "size": 12105388,
+  "version": 23,
+  "name": "clave-oculta",
+  "sha256": "60e56df3c9748b79981188b825541d58f9b790203e793da35f1b556b72c2e760",
+  "size": 12106060,
   "minNativeVersionCode": 7,
-  "publishedAt": "2026-12-18T04:01:08Z",
+  "publishedAt": "2026-12-18T04:45:43Z",
   "parts": [
     {
-      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v20-part-0000.b64",
+      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v23-part-0000.b64",
       "size": 1000000,
-      "sha256": "b9b00a71593edd76e4e059afff054b0733b1aa7599edd6ae65193f409c761b87",
+      "sha256": "5730b0ec64f84d6f7822bd4f7fe3f4bc1bf9cfbea0e10d8fe12c9ff1306eb345",
       "encodedSize": 1350880
     },
     {
-      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v20-part-0001.b64",
+      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v23-part-0001.b64",
       "size": 1000000,
       "sha256": "40e309bb3394849a0380ecab7bf8193e388c8b744e212934fbdff97cc59b2c13",
       "encodedSize": 1350880
     },
     {
-      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v20-part-0002.b64",
+      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v23-part-0002.b64",
       "size": 1000000,
       "sha256": "55b045575a3cffb99b68c9edd42cf0038d60e59b3265988e70307754177be615",
       "encodedSize": 1350880
     },
     {
-      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v20-part-0003.b64",
+      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v23-part-0003.b64",
       "size": 1000000,
       "sha256": "8b8f9cb7e6579a4f385264d5ca62e91614d9e126cdb908cd8a3c4a8982fbf7bf",
       "encodedSize": 1350880
     },
     {
-      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v20-part-0004.b64",
+      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v23-part-0004.b64",
       "size": 1000000,
       "sha256": "68f9d9b5aaee2dcacc50f9c09c5c1a06bd3d0f82850e765382b16f3d92427169",
       "encodedSize": 1350880
     },
     {
-      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v20-part-0005.b64",
+      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v23-part-0005.b64",
       "size": 1000000,
       "sha256": "ee5a687fdfd25b36c7e99594ba7184ccf6a708280736bd22eadcd72dca50b6b8",
       "encodedSize": 1350880
     },
     {
-      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v20-part-0006.b64",
+      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v23-part-0006.b64",
       "size": 1000000,
       "sha256": "c583e953ae9838cca781e331c7d045ecd5da17dd54fac4ed89db94a3301ce956",
       "encodedSize": 1350880
     },
     {
-      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v20-part-0007.b64",
+      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v23-part-0007.b64",
       "size": 1000000,
       "sha256": "759f7acda9f80f50cb0b05b8057a2aa3d134dabe3a4b280ee37b88ee3a59034b",
       "encodedSize": 1350880
     },
     {
-      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v20-part-0008.b64",
+      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v23-part-0008.b64",
       "size": 1000000,
       "sha256": "a4fc3c699e692bdec27131701cc0e730e3bebf1a8a70ef62757d7eb6ad26415c",
       "encodedSize": 1350880
     },
     {
-      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v20-part-0009.b64",
+      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v23-part-0009.b64",
       "size": 1000000,
       "sha256": "9182184695032d94c5b0fdb540ecfdcaf7c2da733f068d64a61a2de95cc7ee62",
       "encodedSize": 1350880
     },
     {
-      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v20-part-0010.b64",
+      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v23-part-0010.b64",
       "size": 1000000,
-      "sha256": "4ff09c4bc64175c509d472f118379c9b5ffc09ae3211b3d48c673871019645e9",
+      "sha256": "10f2c700cb51edbdaaa3f0a8595c91d5c1c3dfa98c53f3c13c6550cf6ecf5052",
       "encodedSize": 1350880
     },
     {
-      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v20-part-0011.b64",
+      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v23-part-0011.b64",
       "size": 1000000,
-      "sha256": "4d664e1ac9a50f4bb3cf1559d07977ab89cc3fe0f2a100efec5baa057fb15bff",
+      "sha256": "d746fed385395a3b2aa7e0b4c1fc5658da07ab666b6aba6e6445f3074a2ebd51",
       "encodedSize": 1350880
     },
     {
-      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v20-part-0012.b64",
-      "size": 105388,
-      "sha256": "18b77d88631935622072a5a2098f465565443d1a220fbf587274ab27d25bdab1",
-      "encodedSize": 142369
+      "url": "https://raw.githubusercontent.com/leogzovh3-hash/tiktok-live-bridge/main/update-godot/pack-v23-part-0012.b64",
+      "size": 106060,
+      "sha256": "a7f30ba0fb2e0aa3da551c52644d41a0faf51a019864a805bc4cadbf779099fa",
+      "encodedSize": 143277
     }
   ],
-  "signature": "NpYYY9dwn1uf+yfcpSg5TxOOwj2zPkA8rtdi/znOHaYB5+NVnArXMKN2ndmUPIq9Lipqus4oLxF1jWEEDSrrog8Li1rc6Qdu7ndnb0zT3uVK29TjRNqt5mPggbkOoCZEvVxf/e7blR4VMYRWsLr4Adkhfhuxet39ZjFJwndNi7tfmycoObMFrnnI+knB+2BJ0SfqVYXs3nDS58XGZPYltUjy9EBc+uIUtyMNxcbzuExVWnpMeNEvs9v17I6x31M5Ne03jwwoFpTDtQK+SYd4Koe68YBS9wmm4uwtZ8xKv522+44si5/dcroafry4x+ARd/HeMiDFiG2bfUKYAH0zeBqRsAuzZlZHMFttm7ktlYfhRM23/XSt7jCliQpXsS7fo3QlLrbnD+fL5gTV4JyLpFVb8bpx7eZOfVYInTrfcp8l73+6xqRZ+28gRR/xnIT6AsR91iLvdmvY35iU2IbXWiD9KLpmlhYuMob/cbfZObptzpB5XxvnalnkzEfV7Zye"
+  "signature": "IBdEJfMw2fTgLC7LaRkkGUWXGapfrZiIg/kisOp+lbOILPS9gD7+rwsxnFbtTT0ktjVz0iMLNIxHwBphVWkTTeKkExLxzshsfTDalrg0oXPdaYByMS1J5Z+y7ihKiBlTWm/KFNe8aFWB6e9I/C6Fb75hOB5bnEp6QlljuAwS48+q4W5Kudjxyt1/bb4j6OAMfIWjXpEaCPEl4F1I1zUuBsPSguYFG/nEbrwC8ZSpjYVdAa/ajWRLMbnFkFZRSrzIWrUQqF9dU7dK0/jWj8ftE7z5NmsTJUNAttXa1rdJJRmfdXQWT7Wwu0w3ftijamQX2VUqOlSrJXy+bmswi3vmYhyEb0HSI+dQJRgCfRPrezaKBMGB4CHGUApnNmo3SjHfRnOI5oNIoFls2N6hMYCdRj0Flm8fknLGlRRUXGiSlp/9TPjEjvSqLWqNZ4zOj0RBTMkmh+aqhZsM9vLmyeb9qvdR+coLhSa3OaceFJ7xOvbOdzKujTBJ4domoPoY7lzY"
 }

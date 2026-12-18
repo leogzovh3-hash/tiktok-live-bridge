@@ -37,7 +37,7 @@ from datetime import datetime, timezone
 from aiohttp import web
 
 SERVICE = "tiktok-live-bridge"
-VERSION = "multiaccount-v2-owner-key"
+VERSION = "multiaccount-v3-gift-icon"
 FLUSH_MS = 2000
 OFFLINE_RETRY_SEC = 90
 MAX_CHUNK = 20
@@ -178,6 +178,8 @@ def append_event(session, ev):
             entry["giftId"] = str(ev["giftId"])[:64]
         if ev.get("giftName"):
             entry["giftName"] = str(ev["giftName"])[:80]
+        if ev.get("giftIconUrl"):
+            entry["giftIconUrl"] = str(ev["giftIconUrl"])[:500]
         diamonds = max(0, int(ev.get("diamondCount") or 0))
         entry["diamondCount"] = diamonds
         entry["giftValue"] = diamonds * count
@@ -226,6 +228,28 @@ def avatar_url_of(user):
             picked = pick_avatar_url(list(urls))
             if picked and re.match(r"^https?://", picked.strip()):
                 return picked.strip()[:500]
+    return None
+
+
+def gift_icon_url_of(gift):
+    """URL del icono del regalo que manda TikTok (gift.icon/image).
+
+    Sin cargar catálogos: el propio evento trae la imagen en el CDN.
+    """
+    if gift is None:
+        return None
+    for key in ("icon", "image", "preview_image", "gift_image"):
+        model = getattr(gift, key, None)
+        if model is None:
+            continue
+        if isinstance(model, str):
+            urls = [model]
+        else:
+            urls = getattr(model, "url_list", None) or getattr(model, "urlList", None)
+        if isinstance(urls, (list, tuple)):
+            for u in urls:
+                if isinstance(u, str) and re.match(r"^https?://", u.strip()):
+                    return u.strip()[:500]
     return None
 
 
@@ -295,6 +319,7 @@ async def on_gift(session, event):
         ev = {"username": v["username"], "nickname": v["nickname"],
               "avatarUrl": v["avatarUrl"], "eventType": "gift", "count": chunk,
               "giftId": gift_id, "giftName": str(gift_name)[:80],
+              "giftIconUrl": gift_icon_url_of(gift),
               "diamondCount": diamonds}
         if rose:
             ev["damage"] = round(base * ROSE_DAMAGE / base * chunk)

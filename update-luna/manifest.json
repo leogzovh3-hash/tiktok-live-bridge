@@ -1,8 +1,8 @@
 {
   "app": "Luna",
-  "versionCode": 24,
-  "versionName": "3.3",
+  "versionCode": 25,
+  "versionName": "3.4",
   "parts": 10,
   "size": 9648484,
-  "sha256": "cffae6dd0fb8cd50dc63024bd37dc889e2132646e40c610d8b16493a614633f5"
+  "sha256": "1cf28c65a7bc42d2531702a8524628255c59bb53dfd3f8348f9384edc7c73c52"
 }
